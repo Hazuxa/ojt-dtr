@@ -40,6 +40,14 @@ const sb = (CFG.supabaseUrl && SB_KEY && window.supabase)
 
 const ENTRY_COLS = "id,date,time_in,time_out,lunch,hours";
 
+/* Usernames: Supabase accounts need an email, so a username like "juan" is
+   stored as juan@ojtdtr.local behind the scenes. Nobody sees that address and
+   no email is ever sent (keep "Confirm email" OFF in Supabase). Typing a full
+   email (with @) still works, for accounts made in the Supabase dashboard. */
+const USER_DOMAIN = CFG.usernameDomain || "ojtdtr.local";
+const USERNAME_RE = /^[a-z0-9](?:[a-z0-9._-]{1,28}[a-z0-9])$/;
+const toLogin = s => { s = s.trim().toLowerCase(); return s.includes("@") ? s : `${s}@${USER_DOMAIN}`; };
+
 /* ---------------- State ---------------- */
 let user = null;          // signed-in Supabase user
 let profile = null;       // { name, school, course, company, supervisor, start }
@@ -69,11 +77,11 @@ const fromHoliday = r => ({ id: r.id, date: r.date, name: r.name });
 
 function friendly(error) {
   const m = (error && (error.message || error.error_description)) || String(error);
-  if (/Invalid login credentials/i.test(m)) return "Wrong email or password";
-  if (/already registered|already exists/i.test(m)) return "That email already has an account — sign in instead";
+  if (/Invalid login credentials/i.test(m)) return "Wrong username or password";
+  if (/already registered|already exists/i.test(m)) return "That username is taken — try another";
   if (/Signups not allowed|signup.*disabled/i.test(m)) return "Creating accounts is turned off for this site";
   if (/Password should be at least|weak_password/i.test(m)) return "Password must be at least 6 characters";
-  if (/invalid format|validate email|Unable to validate email/i.test(m)) return "Enter a valid email, like name@example.com";
+  if (/invalid format|validate email|Unable to validate email|email_address_invalid|is invalid/i.test(m)) return "That username can't be used — try letters and numbers only";
   if (/rate limit|too many/i.test(m)) return "Too many tries — wait a few minutes and try again";
   if (/Email not confirmed/i.test(m)) return "Confirm your email first (check your inbox)";
   if (/lunch_shorter_than_day/.test(m)) return "Lunch is longer than the time worked";
@@ -177,7 +185,7 @@ function setAuthMode(mode) {
   const up = mode === "signup";
   $("loginTitle").textContent = up ? "Create account" : "Sign in";
   $("loginSub").textContent = up
-    ? "Any email works — it doesn't have to be real. Just remember it and your password."
+    ? "Pick a username and password — no email needed. Just remember them."
     : "Your records are saved to your account, so you can open them on any device.";
   $("lPass2Wrap").classList.toggle("hidden", !up);
   $("lPass2").required = up;
@@ -203,9 +211,17 @@ async function afterSignIn(u) {
 $("loginForm").addEventListener("submit", ev => {
   ev.preventDefault();
   $("loginErr").textContent = "";
-  const email = $("lEmail").value.trim(), password = $("lPass").value;
+  const raw = $("lEmail").value.trim(), password = $("lPass").value;
+  const email = toLogin(raw);
 
   if (authMode === "signup") {
+    const uname = raw.toLowerCase();
+    if (!uname.includes("@") && !USERNAME_RE.test(uname)) {
+      $("loginErr").textContent = uname.length < 3 || uname.length > 30
+        ? "Username must be 3–30 characters"
+        : "Use letters, numbers, dots, dashes or underscores — no spaces";
+      return;
+    }
     if (password.length < 6) { $("loginErr").textContent = "Password must be at least 6 characters"; return; }
     if (password !== $("lPass2").value) { $("loginErr").textContent = "Passwords don't match"; return; }
     busy($("loginBtn"), async () => {
@@ -213,7 +229,7 @@ $("loginForm").addEventListener("submit", ev => {
       if (error) { $("loginErr").textContent = friendly(error); return; }
       // Supabase hides "already registered" behind an empty identities list when confirmation is on.
       if (data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
-        $("loginErr").textContent = "That email already has an account — sign in instead"; return;
+        $("loginErr").textContent = "That username is taken — try another"; return;
       }
       if (!data.session) {
         $("loginErr").textContent = "Account created, but this site still needs email confirmation turned off in Supabase (see README).";
@@ -327,7 +343,7 @@ function render() {
     const h = holidayOn(e.date);
     const cls = e === editing ? "editing" : e === justAdded ? "new" : "";
     return `<tr${cls ? ` class="${cls}"` : ""}>
-      <td>${fmtDate(e.date)}${h ? `<span class="tag">${esc(h.name)}</span>` : ""}</td>
+      <td>${fmtDate(e.date)}${h ? ` <span class="tag">${esc(h.name)}</span>` : ""}<span class="when num">${timesHtml(e)}</span></td>
       <td class="muted num">${timesHtml(e)}</td>
       <td class="r num"><span class="hrs">${e.hours}h</span></td>
       <td class="acts"><button class="ghost del edit" title="Edit" onclick="editEntry(${i})">✎</button><button class="ghost del" title="Delete" onclick="delEntry(${i})">✕</button></td>

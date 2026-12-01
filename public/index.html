@@ -2,7 +2,14 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="theme-color" content="#faf8f5">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="DTR">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="manifest" href="manifest.webmanifest">
 <title>DTR</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Crect width=%2732%27 height=%2732%27 rx=%278%27 fill=%27%235b54e8%27/%3E%3Cpath d=%27M16 8v8l5 3%27 stroke=%27white%27 stroke-width=%272.5%27 fill=%27none%27 stroke-linecap=%27round%27/%3E%3C/svg%3E">
 <style>
@@ -148,7 +155,7 @@
   .hol-list tr.past td { color: #c3bdb5; }
 
   /* ---------- Toast ---------- */
-  #toast { position: fixed; left: 50%; bottom: 28px; background: var(--fg); color: #fff; padding: 10px 18px; border-radius: 99px; font-size: .9rem; pointer-events: none; opacity: 0; }
+  #toast { position: fixed; left: 50%; bottom: calc(28px + env(safe-area-inset-bottom)); max-width: calc(100vw - 32px); text-align: center; background: var(--fg); color: #fff; padding: 10px 18px; border-radius: 99px; font-size: .9rem; pointer-events: none; opacity: 0; }
   #toast.show { animation: pop 2.2s ease forwards; }
 
   /* ---------- Setup ---------- */
@@ -205,6 +212,22 @@
     #printSheet .foot { margin-top: 18pt; font-size: 8pt; color: #555; text-align: right; }
   }
 
+  /* ---------- Touch & small screens ---------- */
+  html { -webkit-text-size-adjust: 100%; }
+  * { -webkit-tap-highlight-color: transparent; }
+  .when { display: none; }
+  @media (hover: none) {
+    .del { opacity: 1; }                       /* no hover on phones: always show edit/delete */
+  }
+  @media (pointer: coarse) {
+    input, select { font-size: 16px; }         /* stops iPhone zooming in when you tap a box */
+    input[type="date"], input[type="time"] { min-height: 40px; }
+    .del { min-width: 40px; min-height: 40px; display: inline-flex; align-items: center; justify-content: center; }
+    .head-actions .ghost { padding: 8px 10px; }
+    .print-btn { padding: 8px 14px; }
+    details summary { padding: 6px 0; }
+  }
+
   @media (max-width: 900px) {
     .layout { grid-template-columns: 1fr; }
     .side { position: static; }
@@ -221,11 +244,26 @@
     .big { font-size: 2.8rem; }
     .del { opacity: 1; }
     .chip { min-width: 0; padding: 10px 12px; }
-    #rows td { font-size: .85rem; padding: 12px 4px; }
-    #rows td:nth-child(2) { white-space: nowrap; }
-    #rows td:first-child { white-space: normal; width: 64px; }
-    .acts { width: 52px !important; }
+    /* records: date with times underneath, hours, buttons */
+    #rows td { padding: 12px 2px; }
     #rows td:first-child { padding-left: 0; }
+    #rows td:nth-child(2) { display: none; }
+    .when { display: block; font-size: .82rem; color: var(--muted); margin-top: 2px; }
+    .acts { width: 84px !important; }
+    .tag { display: inline-block; margin: 4px 0 0; }
+
+    #dtr { padding-top: calc(20px + env(safe-area-inset-top)); padding-bottom: calc(60px + env(safe-area-inset-bottom)); }
+    header h2 { font-size: 1.3rem; }
+    #pSub { display: flex; flex-wrap: wrap; gap: 2px 14px; }
+    #pSub span + span::before { content: none; }
+    .head-actions { flex-wrap: wrap; }
+    .rec-head { gap: 8px; }
+    .stats b { font-size: 1.25rem; }
+    .intro-inner h1, .setup-inner h1 { font-size: 1.9rem; }
+    #intro { padding: calc(24px + env(safe-area-inset-top)) 20px calc(24px + env(safe-area-inset-bottom)); }
+    .screen { padding: calc(24px + env(safe-area-inset-top)) 16px calc(24px + env(safe-area-inset-bottom)); place-items: start center; }
+    .setup-inner { padding-top: 12px; }
+    .setup-actions button:not(.ghost) { flex: 1; }
   }
 </style>
 </head>
@@ -253,7 +291,7 @@
     <h1 id="loginTitle">Sign in</h1>
     <p class="muted" id="loginSub">Your records are saved to your account, so you can open them on any device.</p>
     <form id="loginForm" class="card setup-form one">
-      <div class="field"><label>Email</label><input type="email" id="lEmail" required autocomplete="email" placeholder="you@example.com"></div>
+      <div class="field"><label>Username</label><input type="text" id="lEmail" required autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="e.g. juan.delacruz"></div>
       <div class="field"><label>Password</label><input type="password" id="lPass" required autocomplete="current-password"></div>
       <div class="field hidden" id="lPass2Wrap"><label>Confirm password</label><input type="password" id="lPass2" minlength="6" autocomplete="new-password"></div>
       <div class="form-error" id="loginErr"></div>
