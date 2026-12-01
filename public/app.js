@@ -70,6 +70,11 @@ const fromHoliday = r => ({ id: r.id, date: r.date, name: r.name });
 function friendly(error) {
   const m = (error && (error.message || error.error_description)) || String(error);
   if (/Invalid login credentials/i.test(m)) return "Wrong email or password";
+  if (/already registered|already exists/i.test(m)) return "That email already has an account — sign in instead";
+  if (/Signups not allowed|signup.*disabled/i.test(m)) return "Creating accounts is turned off for this site";
+  if (/Password should be at least|weak_password/i.test(m)) return "Password must be at least 6 characters";
+  if (/invalid format|validate email|Unable to validate email/i.test(m)) return "Enter a valid email, like name@example.com";
+  if (/rate limit|too many/i.test(m)) return "Too many tries — wait a few minutes and try again";
   if (/Email not confirmed/i.test(m)) return "Confirm your email first (check your inbox)";
   if (/lunch_shorter_than_day/.test(m)) return "Lunch is longer than the time worked";
   if (/time_out_after_in/.test(m)) return "Time out must be later than time in";
@@ -164,17 +169,66 @@ function toast(msg) {
   t.classList.remove("show"); void t.offsetWidth; t.classList.add("show");
 }
 
-/* ---------------- Sign in / out ---------------- */
+/* ---------------- Sign in / create account ---------------- */
+let authMode = "signin";   // or "signup"
+
+function setAuthMode(mode) {
+  authMode = mode;
+  const up = mode === "signup";
+  $("loginTitle").textContent = up ? "Create account" : "Sign in";
+  $("loginSub").textContent = up
+    ? "Any email works — it doesn't have to be real. Just remember it and your password."
+    : "Your records are saved to your account, so you can open them on any device.";
+  $("lPass2Wrap").classList.toggle("hidden", !up);
+  $("lPass2").required = up;
+  $("lPass").autocomplete = up ? "new-password" : "current-password";
+  if (up) $("lPass").setAttribute("minlength", "6"); else $("lPass").removeAttribute("minlength");
+  $("loginBtn").innerHTML = up ? "Create account <span>→</span>" : "Sign in <span>→</span>";
+  $("authSwitch").innerHTML = up
+    ? `Already have an account? <a onclick="setAuthMode('signin')">Sign in</a>`
+    : `No account yet? <a onclick="setAuthMode('signup')">Create one</a>`;
+  $("loginErr").textContent = "";
+  $("lPass").value = ""; $("lPass2").value = "";
+}
+
+["lEmail", "lPass", "lPass2"].forEach(id => $(id).addEventListener("input", () => $("loginErr").textContent = ""));
+
+async function afterSignIn(u) {
+  user = u;
+  await loadAll();
+  $("lPass").value = ""; $("lPass2").value = "";
+  if (profile) show("dtr"); else { fillSetup(); show("setup"); }
+}
+
 $("loginForm").addEventListener("submit", ev => {
   ev.preventDefault();
   $("loginErr").textContent = "";
+  const email = $("lEmail").value.trim(), password = $("lPass").value;
+
+  if (authMode === "signup") {
+    if (password.length < 6) { $("loginErr").textContent = "Password must be at least 6 characters"; return; }
+    if (password !== $("lPass2").value) { $("loginErr").textContent = "Passwords don't match"; return; }
+    busy($("loginBtn"), async () => {
+      const { data, error } = await sb.auth.signUp({ email, password });
+      if (error) { $("loginErr").textContent = friendly(error); return; }
+      // Supabase hides "already registered" behind an empty identities list when confirmation is on.
+      if (data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
+        $("loginErr").textContent = "That email already has an account — sign in instead"; return;
+      }
+      if (!data.session) {
+        $("loginErr").textContent = "Account created, but this site still needs email confirmation turned off in Supabase (see README).";
+        return;
+      }
+      toast("Account created ✓");
+      await afterSignIn(data.user);
+    });
+    return;
+  }
+
   busy($("loginBtn"), async () => {
-    const { data, error } = await sb.auth.signInWithPassword({ email: $("lEmail").value.trim(), password: $("lPass").value });
+    const { data, error } = await sb.auth.signInWithPassword({ email, password });
     if (error) { $("loginErr").textContent = friendly(error); return; }
-    user = data.user;
-    await loadAll();
-    $("lPass").value = "";
-    if (profile) show("dtr"); else { fillSetup(); show("setup"); }
+    await afterSignIn(data.user);
   });
 });
 
@@ -182,6 +236,7 @@ async function signOut() {
   if (editing) cancelEdit();
   await sb.auth.signOut();
   resetState();
+  setAuthMode("signin");
   show("intro");
   toast("Signed out");
 }
@@ -474,6 +529,7 @@ function printDTR() {
 /* ---------------- Start ---------------- */
 $("date").value = iso(new Date());
 $("lunch").value = lunchPref;
+setAuthMode("signin");
 renderIntro();
 
 (async () => {
