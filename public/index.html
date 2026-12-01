@@ -1,0 +1,395 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>DTR</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Crect width=%2732%27 height=%2732%27 rx=%278%27 fill=%27%235b54e8%27/%3E%3Cpath d=%27M16 8v8l5 3%27 stroke=%27white%27 stroke-width=%272.5%27 fill=%27none%27 stroke-linecap=%27round%27/%3E%3C/svg%3E">
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  :root {
+    --bg: #faf8f5; --card: #ffffff; --fg: #1d1b19; --muted: #8d877f; --line: #ece7e0;
+    --accent: #5b54e8; --accent-2: #8f7bff; --tint: #efedfd; --good: #1f9d6b;
+  }
+  body {
+    font-family: -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+    background: var(--bg); color: var(--fg); font-size: 15px; line-height: 1.5;
+    -webkit-font-smoothing: antialiased; min-height: 100vh;
+  }
+  .hidden { display: none !important; }
+  .num { font-variant-numeric: tabular-nums; }
+  .muted { color: var(--muted); }
+
+  /* ---------- Motion ---------- */
+  @keyframes up { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
+  @keyframes float { 0%,100% { transform: translate(0,0) scale(1); } 50% { transform: translate(30px,-20px) scale(1.08); } }
+  @keyframes flash { from { background: var(--tint); } to { background: transparent; } }
+  @keyframes pop { 0% { transform: translate(-50%, 20px); opacity: 0; } 15%,85% { transform: translate(-50%, 0); opacity: 1; } 100% { transform: translate(-50%, 10px); opacity: 0; } }
+  .reveal > * { animation: up .6s cubic-bezier(.2,.7,.2,1) both; }
+  .reveal > *:nth-child(2) { animation-delay: .08s; }
+  .reveal > *:nth-child(3) { animation-delay: .16s; }
+  .reveal > *:nth-child(4) { animation-delay: .24s; }
+  @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+
+  /* ---------- Buttons & inputs ---------- */
+  button {
+    font: inherit; cursor: pointer; border: none; border-radius: 999px; padding: 10px 22px;
+    background: var(--accent); color: #fff; font-weight: 500;
+    box-shadow: 0 4px 14px -4px rgba(91,84,232,.55);
+    transition: transform .15s, box-shadow .15s, background .15s;
+  }
+  button:hover { transform: translateY(-1px); box-shadow: 0 8px 20px -6px rgba(91,84,232,.6); }
+  button:active { transform: translateY(0); }
+  .ghost { background: none; box-shadow: none; color: var(--muted); padding: 4px 8px; font-weight: 400; }
+  .ghost:hover { color: var(--fg); transform: none; box-shadow: none; }
+  .del { opacity: 0; transition: opacity .15s, color .15s; }
+  tr:hover .del { opacity: 1; }
+  .del.edit:hover { color: var(--accent); }
+  .acts { white-space: nowrap; width: 64px !important; }
+  .form-btns { display: flex; gap: 4px; align-items: center; }
+  #logCard { transition: box-shadow .25s, border-color .25s; }
+  #logCard.editing { border-color: #cfc9ff; box-shadow: 0 0 0 4px var(--tint); }
+  #rows tr.editing td { background: var(--tint); }
+  .del:hover { color: #e5484d; }
+
+  input {
+    font: inherit; color: var(--fg); background: none; width: 100%;
+    border: none; border-bottom: 1.5px solid var(--line); padding: 6px 0; border-radius: 0;
+    transition: border-color .2s;
+  }
+  input:focus { outline: none; border-bottom-color: var(--accent); }
+  .field label { display: block; font-size: .75rem; color: var(--muted); }
+  .label { font-size: .72rem; color: var(--muted); text-transform: uppercase; letter-spacing: .1em; margin-bottom: 14px; font-weight: 500; }
+
+  /* ---------- Intro ---------- */
+  #intro { position: relative; min-height: 100vh; overflow: hidden; display: grid; place-items: center; padding: 24px; }
+  .blob { position: absolute; border-radius: 50%; filter: blur(60px); opacity: .55; animation: float 14s ease-in-out infinite; }
+  .blob.a { width: 420px; height: 420px; background: #d9d4ff; top: -120px; left: -100px; }
+  .blob.b { width: 360px; height: 360px; background: #ffe1cc; bottom: -120px; right: -80px; animation-delay: -6s; }
+  .intro-inner { position: relative; text-align: center; max-width: 420px; }
+  .intro-inner .hello { color: var(--accent); font-weight: 500; }
+  .intro-inner h1 { font-size: 2.6rem; font-weight: 600; letter-spacing: -.03em; line-height: 1.1; margin: 6px 0 10px; }
+  .intro-inner p { color: var(--muted); }
+  .mini { margin: 28px auto 32px; width: 240px; }
+  .mini .track { height: 6px; }
+  .mini small { display: block; margin-top: 8px; color: var(--muted); font-size: .85rem; }
+  #intro button { padding: 12px 28px; }
+  #intro button span { display: inline-block; transition: transform .2s; }
+  #intro button:hover span { transform: translateX(3px); }
+
+  /* ---------- Layout ---------- */
+  #dtr { max-width: 1080px; margin: 0 auto; padding: 40px 24px 80px; }
+  header { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 32px; }
+  header h2 { font-size: 1.5rem; font-weight: 600; letter-spacing: -.02em; }
+  header .muted { font-size: .9rem; }
+  .layout { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 28px; align-items: start; }
+  .layout > * { min-width: 0; }
+  .col-main { display: flex; flex-direction: column; gap: 20px; }
+  .side { position: sticky; top: 24px; display: flex; flex-direction: column; gap: 20px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 18px; padding: 26px; }
+
+  /* ---------- Progress ---------- */
+  .big { font-size: 3.4rem; font-weight: 600; letter-spacing: -.04em; line-height: 1; }
+  .big span { font-size: 1rem; color: var(--muted); letter-spacing: 0; font-weight: 400; }
+  .big .inline { display: inline-block; width: 56px; text-align: right; font-weight: 500; color: var(--fg); }
+  .track { height: 10px; background: #f1eee9; border-radius: 99px; overflow: hidden; margin: 22px 0 14px; }
+  .fill { height: 100%; width: 0; border-radius: 99px; background: linear-gradient(90deg, var(--accent), var(--accent-2)); transition: width 1s cubic-bezier(.2,.7,.2,1); min-width: 0; }
+  .mood { font-size: .95rem; margin-bottom: 18px; }
+  .chips { display: flex; gap: 10px; flex-wrap: wrap; }
+  .chip { background: #f6f3ee; border-radius: 12px; padding: 10px 14px; flex: 1; min-width: 110px; }
+  .chip b { display: block; font-size: 1.15rem; font-weight: 600; }
+  .chip small { color: var(--muted); font-size: .78rem; }
+
+  /* ---------- Log form ---------- */
+  .grid { display: grid; gap: 16px; align-items: end; }
+  .g2 { grid-template-columns: 1fr 1fr; }
+  .g-form { grid-template-columns: 1.3fr 1fr 1fr .8fr auto; }
+  .note { margin-top: 12px; font-size: .78rem; color: var(--muted); }
+  .g-form .field label { white-space: nowrap; }
+  .g-form > * { min-width: 0; }
+  .log-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; gap: 12px; }
+  .log-head .label { margin: 0; }
+  .g-hol { grid-template-columns: 1fr 1fr; margin-top: 18px; }
+  .g-hol button { grid-column: 1 / -1; }
+
+  /* ---------- Tables ---------- */
+  table { width: 100%; border-collapse: collapse; }
+  td { padding: 12px 6px; border-bottom: 1px solid var(--line); }
+  tr:last-child td { border-bottom: none; }
+  td:first-child { padding-left: 0; }
+  td:last-child { text-align: right; width: 28px; padding-right: 0; }
+  #rows tr { transition: background .15s; }
+  #rows tr:hover { background: #fcfbf9; }
+  #rows tr.new { animation: flash 1.6s ease-out; }
+  .hrs { display: inline-block; background: var(--tint); color: var(--accent); font-weight: 600; font-size: .85rem; padding: 2px 10px; border-radius: 99px; }
+  td.r { text-align: right; }
+  .tag { font-size: .7rem; color: #b4570f; background: #fff1e5; border-radius: 99px; padding: 2px 8px; margin-left: 8px; }
+  .empty { color: var(--muted); padding: 28px 0; text-align: center; }
+
+  /* ---------- Side ---------- */
+  .est { background: linear-gradient(160deg, #f1efff, #faf8ff); border-color: #e4e0ff; }
+  .est input { border-bottom-color: #dcd7fb; }
+  .stats { display: grid; grid-template-columns: repeat(3, 1fr); margin-top: 22px; gap: 8px; }
+  .stats b { display: block; font-size: 1.4rem; font-weight: 600; }
+  .stats small { color: var(--muted); font-size: .78rem; }
+  .finish { margin-top: 20px; padding: 14px 16px; background: #fff; border-radius: 14px; font-size: .9rem; }
+  .finish b { display: block; font-size: 1.05rem; color: var(--accent); margin-top: 2px; }
+  .finish em { color: var(--muted); font-style: normal; font-size: .78rem; display: block; margin-top: 4px; }
+
+  details summary { cursor: pointer; list-style: none; display: flex; justify-content: space-between; align-items: center; }
+  details summary::-webkit-details-marker { display: none; }
+  details summary .label { margin: 0; }
+  details summary::after { content: "+"; color: var(--muted); font-size: 1.1rem; transition: transform .2s; }
+  details[open] summary::after { transform: rotate(45deg); }
+  .next { margin-top: 12px; font-size: .9rem; }
+  .next b { font-weight: 600; }
+  .hol-list { margin-top: 14px; max-height: 240px; overflow-y: auto; font-size: .88rem; }
+  .hol-list td { padding: 8px 4px; }
+  .hol-list tr.past td { color: #c3bdb5; }
+
+  /* ---------- Toast ---------- */
+  #toast { position: fixed; left: 50%; bottom: 28px; background: var(--fg); color: #fff; padding: 10px 18px; border-radius: 99px; font-size: .9rem; pointer-events: none; opacity: 0; }
+  #toast.show { animation: pop 2.2s ease forwards; }
+
+  /* ---------- Setup ---------- */
+  .screen { min-height: 100vh; display: grid; place-items: center; padding: 40px 20px; }
+  .setup-inner.narrow { max-width: 420px; }
+  .setup-form.one { grid-template-columns: 1fr; }
+  .form-error { color: #d9363e; font-size: .85rem; min-height: 1.2em; margin-top: -6px; }
+  button:disabled { opacity: .55; cursor: default; transform: none; }
+  button.loading { position: relative; color: transparent !important; }
+  button.loading::after {
+    content: ""; position: absolute; inset: 0; margin: auto; width: 16px; height: 16px;
+    border: 2px solid rgba(255,255,255,.5); border-top-color: #fff; border-radius: 50%; animation: spin .7s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .setup-inner { width: 100%; max-width: 560px; }
+  .setup-inner h1 { font-size: 2rem; font-weight: 600; letter-spacing: -.03em; margin: 4px 0 6px; }
+  .step { font-size: .8rem; color: var(--accent); font-weight: 500; }
+  .setup-form { display: grid; grid-template-columns: 1fr 1fr; gap: 20px 18px; margin-top: 24px; }
+  .setup-form .full { grid-column: 1 / -1; }
+  .divider { height: 1px; background: var(--line); margin: 4px 0; }
+  .setup-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; }
+  .head-actions { display: flex; gap: 4px; }
+  #pSub span + span::before { content: "·"; margin: 0 8px; color: #cfc9c1; }
+
+  .rec-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; }
+  .rec-head .label { margin: 0; }
+  .print-btn { border: 1.5px solid var(--line); border-radius: 99px; padding: 5px 14px; font-size: .82rem; color: var(--fg); }
+  .print-btn:hover { border-color: var(--accent); color: var(--accent); }
+
+  /* ---------- Print ---------- */
+  #printSheet { display: none; }
+  @page { size: A4; margin: 14mm; }
+  @media print {
+    body { background: #fff; }
+    body > *:not(#printSheet) { display: none !important; }
+    #printSheet { display: block; color: #000; font-size: 11pt; }
+    #printSheet h1 { font-size: 16pt; text-align: center; letter-spacing: .02em; }
+    #printSheet .sub { text-align: center; font-size: 10pt; margin-bottom: 14pt; }
+    #printSheet .info { display: grid; grid-template-columns: 1fr 1fr; gap: 3pt 24pt; font-size: 10pt; margin-bottom: 12pt; }
+    #printSheet .info b { display: inline-block; min-width: 92pt; font-weight: 600; }
+    #printSheet table { width: 100%; border-collapse: collapse; font-size: 10pt; }
+    #printSheet th, #printSheet td { border: 1px solid #000; padding: 4pt 6pt; text-align: center; }
+    #printSheet th { background: #eee; font-weight: 600; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    #printSheet td.l { text-align: left; }
+    #printSheet tr { page-break-inside: avoid; }
+    #printSheet tfoot td { font-weight: 600; }
+    #printSheet .totals { display: flex; justify-content: space-between; margin-top: 10pt; font-size: 10pt; }
+    #printSheet .sign { display: grid; grid-template-columns: 1fr 1fr; gap: 48pt; margin-top: 46pt; page-break-inside: avoid; }
+    #printSheet .sign div { border-top: 1px solid #000; padding-top: 4pt; text-align: center; font-size: 10pt; }
+    #printSheet .sign small { display: block; color: #444; }
+    #printSheet .foot { margin-top: 18pt; font-size: 8pt; color: #555; text-align: right; }
+  }
+
+  @media (max-width: 900px) {
+    .layout { grid-template-columns: 1fr; }
+    .side { position: static; }
+  }
+  @media (max-width: 560px) {
+    #dtr { padding: 28px 16px 60px; }
+    .card { padding: 20px; }
+    .g-form { grid-template-columns: 1fr 1fr; }
+    .g-form button, .form-btns { grid-column: 1 / -1; }
+    .form-btns #logBtn { flex: 1; }
+    .setup-form { grid-template-columns: 1fr; }
+    header { flex-direction: column; gap: 8px; }
+    .head-actions { margin-left: -8px; }
+    .big { font-size: 2.8rem; }
+    .del { opacity: 1; }
+    .chip { min-width: 0; padding: 10px 12px; }
+    #rows td { font-size: .85rem; padding: 12px 4px; }
+    #rows td:nth-child(2) { white-space: nowrap; }
+    #rows td:first-child { white-space: normal; width: 64px; }
+    .acts { width: 52px !important; }
+    #rows td:first-child { padding-left: 0; }
+  }
+</style>
+</head>
+<body>
+
+<!-- Intro -->
+<section id="intro">
+  <div class="blob a"></div><div class="blob b"></div>
+  <div class="intro-inner reveal">
+    <div class="hello" id="introHello">OJT Tracker</div>
+    <h1>Daily Time Record</h1>
+    <p id="introDate"></p>
+    <div class="mini" id="introMini">
+      <div class="track"><div class="fill" id="introFill"></div></div>
+      <small class="num" id="introTxt"></small>
+    </div>
+    <button onclick="openApp()" id="openBtn">Open <span>→</span></button>
+  </div>
+</section>
+
+<!-- Sign in -->
+<section id="login" class="hidden screen">
+  <div class="setup-inner narrow reveal">
+    <div class="step">Your account</div>
+    <h1>Sign in</h1>
+    <p class="muted">Your records are saved to your account, so you can open them on any device.</p>
+    <form id="loginForm" class="card setup-form one">
+      <div class="field"><label>Email</label><input type="email" id="lEmail" required autocomplete="email"></div>
+      <div class="field"><label>Password</label><input type="password" id="lPass" required autocomplete="current-password"></div>
+      <div class="form-error" id="loginErr"></div>
+      <div class="setup-actions">
+        <button type="button" class="ghost" onclick="show('intro')">Back</button>
+        <button type="submit" id="loginBtn">Sign in <span>→</span></button>
+      </div>
+    </form>
+  </div>
+</section>
+
+<!-- Setup -->
+<section id="setup" class="hidden screen">
+  <div class="setup-inner reveal">
+    <div class="step" id="setupStep">Step 1 · Your details</div>
+    <h1 id="setupTitle">Set up your OJT</h1>
+    <p class="muted">Saved to your account. You can change it anytime.</p>
+    <form id="setupForm" class="card setup-form">
+      <div class="field full"><label>Full name *</label><input type="text" id="pName" required placeholder="Juan Dela Cruz"></div>
+      <div class="field"><label>School</label><input type="text" id="pSchool" placeholder="University"></div>
+      <div class="field"><label>Course</label><input type="text" id="pCourse" placeholder="BSIT"></div>
+      <div class="field"><label>Company / Office *</label><input type="text" id="pCompany" required placeholder="Company name"></div>
+      <div class="field"><label>Supervisor</label><input type="text" id="pSup" placeholder="Name"></div>
+      <div class="divider full"></div>
+      <div class="field"><label>Required hours *</label><input class="num" type="number" id="pReq" min="1" required></div>
+      <div class="field"><label>Start date *</label><input type="date" id="pStart" required></div>
+      <div class="field"><label>Hours per day</label><input class="num" type="number" id="pHpd" min="0.5" max="24" step="0.5"></div>
+      <div class="field"><label>Days per week</label><input class="num" type="number" id="pDpw" min="1" max="7"></div>
+      <div class="full setup-actions">
+        <button type="button" class="ghost hidden" id="setupCancel" onclick="show('dtr')">Cancel</button>
+        <button type="submit" id="setupSave">Continue <span>→</span></button>
+      </div>
+    </form>
+  </div>
+</section>
+
+<!-- DTR -->
+<main id="dtr" class="hidden">
+  <header>
+    <div>
+      <h2 id="pTitle"></h2>
+      <div class="muted" id="pSub"></div>
+    </div>
+    <div class="head-actions">
+      <button class="ghost" onclick="editSetup()">Edit details</button>
+      <button class="ghost" onclick="signOut()">Sign out</button>
+      <button class="ghost" onclick="show('intro')">← Back</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <div class="col-main reveal">
+      <!-- Progress -->
+      <section class="card">
+        <div class="label">Progress</div>
+        <div class="big num"><span id="rendered" style="font-size:inherit;color:inherit;font-weight:inherit;letter-spacing:inherit">0</span> <span>/ <input class="inline num" type="number" id="required" min="1"> hrs</span></div>
+        <div class="track"><div class="fill" id="progress"></div></div>
+        <div class="chips num">
+          <div class="chip"><b id="pct">0%</b><small>complete</small></div>
+          <div class="chip"><b id="week">0h</b><small>this week</small></div>
+          <div class="chip"><b id="remaining">0h</b><small>to go</small></div>
+        </div>
+      </section>
+
+      <!-- Log -->
+      <section class="card" id="logCard">
+        <div class="log-head">
+          <div class="label" id="logLabel">Log a day</div>
+        </div>
+        <form id="entryForm" class="grid g-form">
+          <div class="field f-date"><label>Date</label><input type="date" id="date" required></div>
+          <div class="field"><label>Time in</label><input type="time" id="timeIn" required></div>
+          <div class="field"><label>Time out</label><input type="time" id="timeOut" required></div>
+          <div class="field"><label>Lunch (hrs)</label><input class="num" type="number" id="lunch" min="0" max="5" step="0.25"></div>
+          <div class="form-btns">
+            <button type="button" class="ghost hidden" id="cancelBtn" onclick="cancelEdit()">Cancel</button>
+            <button type="submit" id="logBtn">Add</button>
+          </div>
+        </form>
+      </section>
+
+      <!-- Entries -->
+      <section class="card">
+        <div class="rec-head">
+          <div class="label">Records · <span id="days" class="num">0 days</span></div>
+          <button class="ghost print-btn" onclick="printDTR()">⎙ Print / PDF</button>
+        </div>
+        <table><tbody id="rows"></tbody></table>
+      </section>
+    </div>
+
+    <aside class="side reveal">
+      <!-- Estimate -->
+      <section class="card est">
+        <div class="label">Estimate</div>
+        <div class="grid g2">
+          <div class="field"><label>Hours / day</label><input class="num" type="number" id="hpd" min="0.5" max="24" step="0.5"></div>
+          <div class="field"><label>Days / week</label><input class="num" type="number" id="dpw" min="1" max="7" step="1"></div>
+        </div>
+        <div class="stats num">
+          <div><b id="estDays">0</b><small>work days</small></div>
+          <div><b id="estWeeks">0</b><small>weeks</small></div>
+          <div><b id="estMonths">0</b><small>months</small></div>
+        </div>
+        <div class="finish" id="estFinish"></div>
+      </section>
+
+      <!-- Holidays -->
+      <section class="card">
+        <details>
+          <summary><span class="label">Holidays · <span id="holCount" class="num">0</span></span></summary>
+          <div class="hol-list"><table><tbody id="holRows"></tbody></table></div>
+          <form id="holForm" class="grid g-hol">
+            <div class="field"><label>Date</label><input type="date" id="holDate" required></div>
+            <div class="field"><label>Name</label><input type="text" id="holName" placeholder="e.g. Outing" required></div>
+            <button type="submit">Add holiday</button>
+          </form>
+        </details>
+        <div class="next" id="nextHol"></div>
+      </section>
+    </aside>
+  </div>
+</main>
+
+<!-- Shown when config.js is missing -->
+<section id="noConfig" class="hidden screen">
+  <div class="setup-inner narrow">
+    <div class="step">Setup needed</div>
+    <h1>Connect Supabase</h1>
+    <p class="muted">This page can't find your Supabase settings. On Vercel, add the <b>SUPABASE_URL</b> and <b>SUPABASE_PUBLISHABLE_KEY</b> environment variables and redeploy. To run it on your computer, copy <b>config.example.js</b> to <b>public/config.js</b> and fill it in. See the README.</p>
+  </div>
+</section>
+
+<div id="toast"></div>
+
+<!-- Printable DTR (only visible when printing) -->
+<div id="printSheet"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="config.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

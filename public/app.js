@@ -1,0 +1,493 @@
+/* OJT DTR — app logic. Data lives in Supabase; this file only talks to it
+   through the signed-in user's session, and Row Level Security on the
+   database makes sure each user only ever sees their own rows. */
+
+// Philippine holidays — Proclamation No. 1006 (2026) and No. 1427 (2027).
+// Added to your account the first time you set it up. Eid'l Fitr / Eid'l Adha
+// are announced separately; add them yourself when declared.
+const PH_HOLIDAYS = [
+  ["2026-12-08", "Immaculate Conception"],
+  ["2026-12-24", "Christmas Eve"],
+  ["2026-12-25", "Christmas Day"],
+  ["2026-12-30", "Rizal Day"],
+  ["2026-12-31", "Last Day of the Year"],
+  ["2027-01-01", "New Year's Day"],
+  ["2027-02-06", "Chinese New Year"],
+  ["2027-03-25", "Maundy Thursday"],
+  ["2027-03-26", "Good Friday"],
+  ["2027-03-27", "Black Saturday"],
+  ["2027-04-09", "Araw ng Kagitingan"],
+  ["2027-05-01", "Labor Day"],
+  ["2027-06-12", "Independence Day"],
+  ["2027-08-21", "Ninoy Aquino Day"],
+  ["2027-08-30", "National Heroes Day"],
+  ["2027-11-01", "All Saints' Day"],
+  ["2027-11-02", "All Souls' Day"],
+  ["2027-11-30", "Bonifacio Day"],
+  ["2027-12-08", "Immaculate Conception"],
+  ["2027-12-24", "Christmas Eve"],
+  ["2027-12-25", "Christmas Day"],
+  ["2027-12-30", "Rizal Day"],
+  ["2027-12-31", "Last Day of the Year"],
+].map(([date, name]) => ({ date, name }));
+
+/* ---------------- Supabase ---------------- */
+const CFG = window.DTR_CONFIG || {};
+const SB_KEY = CFG.supabaseKey || CFG.supabaseAnonKey;   // publishable key (older anon key also works)
+const sb = (CFG.supabaseUrl && SB_KEY && window.supabase)
+  ? window.supabase.createClient(CFG.supabaseUrl, SB_KEY)
+  : null;
+
+const ENTRY_COLS = "id,date,time_in,time_out,lunch,hours";
+
+/* ---------------- State ---------------- */
+let user = null;          // signed-in Supabase user
+let profile = null;       // { name, school, course, company, supervisor, start }
+let entries = [];         // { id, date, timeIn, timeOut, lunch, hours }
+let holidays = [];        // { id, date, name }
+let required = 486, hpd = 8, dpw = 5, lunchPref = 1;
+let justAdded = null;
+let editing = null;       // the record currently being edited
+
+/* ---------------- Helpers ---------------- */
+const $ = id => document.getElementById(id);
+const r1 = n => Math.round(n * 10) / 10;
+const r2 = n => Math.round(n * 100) / 100;
+const toMin = t => { const [h, m] = t.split(":").map(Number); return h * 60 + m; };
+const span = (a, b) => toMin(b) - toMin(a);
+const fmt12 = t => { let [h, m] = t.split(":").map(Number); const a = h >= 12 ? "pm" : "am"; return `${h % 12 || 12}:${String(m).padStart(2, "0")}${a}`; };
+const fmtDate = (d, o = { weekday: "short", month: "short", day: "numeric" }) => new Date(d + "T00:00").toLocaleDateString(undefined, o);
+const iso = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const total = () => r2(entries.reduce((s, e) => s + e.hours, 0));
+const holidayOn = date => holidays.find(h => h.date === date);
+const lunchOf = e => e.lunch ?? 0;
+const timesHtml = e => `${fmt12(e.timeIn)} – ${fmt12(e.timeOut)}`;
+
+const fromEntry = r => ({ id: r.id, date: r.date, timeIn: r.time_in.slice(0, 5), timeOut: r.time_out.slice(0, 5), lunch: Number(r.lunch), hours: Number(r.hours) });
+const fromHoliday = r => ({ id: r.id, date: r.date, name: r.name });
+
+function friendly(error) {
+  const m = (error && (error.message || error.error_description)) || String(error);
+  if (/Invalid login credentials/i.test(m)) return "Wrong email or password";
+  if (/Email not confirmed/i.test(m)) return "Confirm your email first (check your inbox)";
+  if (/lunch_shorter_than_day/.test(m)) return "Lunch is longer than the time worked";
+  if (/time_out_after_in/.test(m)) return "Time out must be later than time in";
+  if (/Failed to fetch|NetworkError|network/i.test(m)) return "Can't reach the server — check your internet";
+  if (/JWT|session/i.test(m)) return "Your session expired — please sign in again";
+  return m;
+}
+
+async function busy(btn, fn) {
+  if (btn) { btn.disabled = true; btn.classList.add("loading"); }
+  try { return await fn(); }
+  catch (e) { toast(friendly(e)); return undefined; }
+  finally { if (btn) { btn.disabled = false; btn.classList.remove("loading"); } }
+}
+const ok = ({ data, error }) => { if (error) throw error; return data; };
+
+/* ---------------- Loading data ---------------- */
+async function loadAll() {
+  const [p, e, h] = await Promise.all([
+    sb.from("profiles").select("*").maybeSingle(),
+    sb.from("entries").select(ENTRY_COLS).order("date", { ascending: false }),
+    sb.from("holidays").select("id,date,name").order("date"),
+  ]);
+  const prow = ok(p);
+  entries = ok(e).map(fromEntry);
+  holidays = ok(h).map(fromHoliday);
+  if (prow) {
+    profile = { name: prow.name, school: prow.school || "", course: prow.course || "", company: prow.company,
+                supervisor: prow.supervisor || "", start: prow.start_date };
+    required = Number(prow.required_hours); hpd = Number(prow.hours_per_day);
+    dpw = Number(prow.days_per_week); lunchPref = Number(prow.lunch_default);
+  } else profile = null;
+  $("lunch").value = lunchPref;
+}
+
+function resetState() {
+  user = null; profile = null; entries = []; holidays = []; editing = null;
+  required = 486; hpd = 8; dpw = 5; lunchPref = 1;
+}
+
+/* Settings (required hours, estimate inputs, usual lunch) save quietly. */
+let settingsTimer = null;
+function saveSettings() {
+  clearTimeout(settingsTimer);
+  settingsTimer = setTimeout(async () => {
+    if (!user || !profile) return;
+    const { error } = await sb.from("profiles").update({
+      required_hours: required, hours_per_day: hpd, days_per_week: dpw, lunch_default: lunchPref,
+    }).eq("user_id", user.id);
+    if (error) toast(friendly(error));
+  }, 600);
+}
+
+/* ---------------- Navigation ---------------- */
+function replay(el) { el.classList.remove("reveal"); void el.offsetWidth; el.classList.add("reveal"); }
+
+function openApp() {
+  if (!sb) return show("noConfig");
+  if (!user) return show("login");
+  if (!profile) { fillSetup(); return show("setup"); }
+  show("dtr");
+}
+
+function show(view) {
+  ["intro", "login", "setup", "dtr", "noConfig"].forEach(v => $(v).classList.toggle("hidden", v !== view));
+  const inner = $(view).querySelector(".setup-inner, .intro-inner");
+  if (inner && inner.classList.contains("reveal")) replay(inner);
+  if (view === "login") setTimeout(() => $("lEmail").focus(), 50);
+  if (view === "dtr") {
+    document.querySelectorAll("#dtr .reveal").forEach(replay);
+    $("progress").style.width = "0";
+    requestAnimationFrame(() => setTimeout(() => { render(); countUp($("rendered"), total()); }, 60));
+  }
+  if (view === "intro") renderIntro();
+  window.scrollTo(0, 0);
+}
+
+let countId = 0;
+function countUp(el, to) {
+  const id = ++countId, dur = 900, t0 = performance.now();
+  const step = now => {
+    if (id !== countId) return;
+    const p = Math.min(1, (now - t0) / dur), e = 1 - Math.pow(1 - p, 3);
+    el.textContent = r1(to * e);
+    if (p < 1) requestAnimationFrame(step); else el.textContent = to;
+  };
+  requestAnimationFrame(step);
+}
+
+function toast(msg) {
+  const t = $("toast"); t.textContent = msg;
+  t.classList.remove("show"); void t.offsetWidth; t.classList.add("show");
+}
+
+/* ---------------- Sign in / out ---------------- */
+$("loginForm").addEventListener("submit", ev => {
+  ev.preventDefault();
+  $("loginErr").textContent = "";
+  busy($("loginBtn"), async () => {
+    const { data, error } = await sb.auth.signInWithPassword({ email: $("lEmail").value.trim(), password: $("lPass").value });
+    if (error) { $("loginErr").textContent = friendly(error); return; }
+    user = data.user;
+    await loadAll();
+    $("lPass").value = "";
+    if (profile) show("dtr"); else { fillSetup(); show("setup"); }
+  });
+});
+
+async function signOut() {
+  if (editing) cancelEdit();
+  await sb.auth.signOut();
+  resetState();
+  show("intro");
+  toast("Signed out");
+}
+
+/* ---------------- Setup ---------------- */
+function fillSetup() {
+  const p = profile || {};
+  $("pName").value = p.name || ""; $("pSchool").value = p.school || ""; $("pCourse").value = p.course || "";
+  $("pCompany").value = p.company || ""; $("pSup").value = p.supervisor || "";
+  $("pStart").value = p.start || iso(new Date());
+  $("pReq").value = required; $("pHpd").value = hpd; $("pDpw").value = dpw;
+  $("setupCancel").classList.toggle("hidden", !profile);
+  $("setupStep").textContent = profile ? "Your details" : "Step 1 · Your details";
+  $("setupTitle").textContent = profile ? "Edit your OJT details" : "Set up your OJT";
+  $("setupSave").innerHTML = profile ? "Save" : "Continue <span>→</span>";
+}
+function editSetup() { fillSetup(); show("setup"); }
+
+$("setupForm").addEventListener("submit", ev => {
+  ev.preventDefault();
+  busy($("setupSave"), async () => {
+    const first = !profile;
+    const req = parseFloat($("pReq").value) || required;
+    const h = Math.min(24, Math.max(0.5, parseFloat($("pHpd").value) || 8));
+    const d = Math.min(7, Math.max(1, parseInt($("pDpw").value) || 5));
+    const row = ok(await sb.from("profiles").upsert({
+      user_id: user.id,
+      name: $("pName").value.trim(), school: $("pSchool").value.trim() || null, course: $("pCourse").value.trim() || null,
+      company: $("pCompany").value.trim(), supervisor: $("pSup").value.trim() || null, start_date: $("pStart").value,
+      required_hours: req, hours_per_day: h, days_per_week: d, lunch_default: lunchPref,
+    }, { onConflict: "user_id" }).select().single());
+
+    profile = { name: row.name, school: row.school || "", course: row.course || "", company: row.company,
+                supervisor: row.supervisor || "", start: row.start_date };
+    required = Number(row.required_hours); hpd = Number(row.hours_per_day); dpw = Number(row.days_per_week);
+
+    // First setup: add the Philippine holidays to this account.
+    if (first && holidays.length === 0) {
+      const added = ok(await sb.from("holidays").insert(PH_HOLIDAYS).select("id,date,name"));
+      holidays = added.map(fromHoliday);
+    }
+    show("dtr");
+    toast(first ? "You're all set ✓" : "Details saved ✓");
+  });
+});
+
+/* ---------------- Rendering ---------------- */
+function renderIntro() {
+  const signedIn = !!(user && profile);
+  $("introHello").textContent = signedIn ? [profile.name, profile.company].filter(Boolean).join(" · ") : "OJT Tracker";
+  $("introDate").textContent = new Date().toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" });
+  $("introMini").style.visibility = signedIn ? "visible" : "hidden";
+  if (!signedIn) return;
+  const t = total(), p = Math.min(100, t / required * 100);
+  $("introTxt").textContent = `${t} of ${required} hours · ${Math.floor(p)}%`;
+  $("introFill").style.width = "0";
+  setTimeout(() => $("introFill").style.width = p + "%", 200);
+}
+
+function render() {
+  const t = total(), left = Math.max(0, r2(required - t)), p = Math.min(100, t / required * 100);
+
+  if (profile) {
+    $("pTitle").textContent = profile.name;
+    const startTxt = profile.start ? "Started " + fmtDate(profile.start, { month: "short", day: "numeric", year: "numeric" }) : "";
+    const sub = [profile.company, [profile.course, profile.school].filter(Boolean).join(", "),
+                 profile.supervisor && "Supervisor: " + profile.supervisor, startTxt].filter(Boolean);
+    $("pSub").innerHTML = sub.map(x => `<span>${esc(x)}</span>`).join("");
+  }
+
+  // Progress
+  countId++; $("rendered").textContent = t;
+  $("required").value = required;
+  $("progress").style.width = p + "%";
+  $("pct").textContent = Math.floor(p) + "%";
+  $("remaining").textContent = left + "h";
+
+  // This week (Mon–Sun)
+  const now = new Date(); now.setHours(0, 0, 0, 0);
+  const mon = new Date(now); mon.setDate(now.getDate() - ((now.getDay() + 6) % 7));
+  const monIso = iso(mon), todayIso = iso(now);
+  $("week").textContent = r2(entries.filter(e => e.date >= monIso && e.date <= todayIso).reduce((s, e) => s + e.hours, 0)) + "h";
+
+  // Entries
+  entries.sort((a, b) => b.date.localeCompare(a.date));
+  $("days").textContent = entries.length + (entries.length === 1 ? " day" : " days");
+  $("rows").innerHTML = entries.length ? entries.map((e, i) => {
+    const h = holidayOn(e.date);
+    const cls = e === editing ? "editing" : e === justAdded ? "new" : "";
+    return `<tr${cls ? ` class="${cls}"` : ""}>
+      <td>${fmtDate(e.date)}${h ? `<span class="tag">${esc(h.name)}</span>` : ""}</td>
+      <td class="muted num">${timesHtml(e)}</td>
+      <td class="r num"><span class="hrs">${e.hours}h</span></td>
+      <td class="acts"><button class="ghost del edit" title="Edit" onclick="editEntry(${i})">✎</button><button class="ghost del" title="Delete" onclick="delEntry(${i})">✕</button></td>
+    </tr>`;
+  }).join("") : `<tr><td class="empty" colspan="4">No records yet — your first day goes here.</td></tr>`;
+  justAdded = null;
+
+  // Holidays
+  holidays.sort((a, b) => a.date.localeCompare(b.date));
+  $("holCount").textContent = holidays.length;
+  $("holRows").innerHTML = holidays.length ? holidays.map((h, i) => `<tr${h.date < todayIso ? ' class="past"' : ""}>
+      <td class="num" style="width:96px">${fmtDate(h.date, { month: "short", day: "numeric", year: "2-digit" })}</td>
+      <td>${esc(h.name)}</td>
+      <td><button class="ghost del" title="Remove" onclick="delHol(${i})">✕</button></td>
+    </tr>`).join("") : `<tr><td class="empty">No holidays.</td></tr>`;
+
+  const next = holidays.find(h => h.date >= todayIso);
+  if (next) {
+    const days = Math.round((new Date(next.date + "T00:00") - now) / 86400000);
+    $("nextHol").innerHTML = `Next: <b>${esc(next.name)}</b> <span class="muted">· ${days === 0 ? "today" : days === 1 ? "tomorrow" : `in ${days} days`}</span>`;
+  } else $("nextHol").textContent = "";
+
+  renderEstimate(left);
+}
+
+function renderEstimate(left) {
+  $("hpd").value = hpd;
+  $("dpw").value = dpw;
+
+  const days = Math.ceil(left / hpd);
+  $("estDays").textContent = days;
+
+  if (left <= 0) {
+    $("estWeeks").textContent = 0; $("estMonths").textContent = 0;
+    $("estFinish").innerHTML = `<b>🎉 Completed!</b><em>All required hours are in.</em>`;
+    return;
+  }
+
+  // Walk forward from tomorrow (or your start date), counting only work days that aren't holidays.
+  const hol = new Set(holidays.map(h => h.date));
+  const start = new Date(); start.setHours(0, 0, 0, 0);
+  if (profile && profile.start) {
+    const s0 = new Date(profile.start + "T00:00"); s0.setDate(s0.getDate() - 1);
+    if (s0 > start) start.setTime(s0.getTime());
+  }
+  const d = new Date(start);
+  let count = 0, skipped = 0;
+  while (count < days) {
+    d.setDate(d.getDate() + 1);
+    const wd = (d.getDay() + 6) % 7; // Mon=0 … Sun=6
+    if (wd >= dpw) continue;
+    if (hol.has(iso(d))) { skipped++; continue; }
+    count++;
+  }
+
+  const calDays = Math.round((d - start) / 86400000);
+  const years = calDays / 365.25;
+  $("estWeeks").textContent = r1(calDays / 7);
+  $("estMonths").textContent = r1(calDays / 30.44);
+
+  const yrs = years >= 1 ? ` · about ${r1(years)} yr${years >= 1.5 ? "s" : ""}` : "";
+  $("estFinish").innerHTML = `<span class="muted">You'll finish around</span>
+    <b>${d.toLocaleDateString(undefined, { weekday: "short", month: "long", day: "numeric", year: "numeric" })}</b>
+    <em>${skipped ? `${skipped} holiday${skipped > 1 ? "s" : ""} skipped` : "No holidays in this range"}${yrs}</em>`;
+}
+
+/* ---------------- Records ---------------- */
+function clearTimes() { $("timeIn").value = ""; $("timeOut").value = ""; }
+
+function editEntry(i) {
+  editing = entries[i];
+  $("date").value = editing.date;
+  $("timeIn").value = editing.timeIn; $("timeOut").value = editing.timeOut; $("lunch").value = lunchOf(editing);
+  $("logLabel").textContent = "Edit record · " + fmtDate(editing.date);
+  $("logBtn").textContent = "Save";
+  $("cancelBtn").classList.remove("hidden");
+  $("logCard").classList.add("editing");
+  render();
+  $("logCard").scrollIntoView({ behavior: "smooth", block: "center" });
+  $("timeIn").focus();
+}
+
+function cancelEdit() {
+  editing = null;
+  $("logLabel").textContent = "Log a day";
+  $("logBtn").textContent = "Add";
+  $("cancelBtn").classList.add("hidden");
+  $("logCard").classList.remove("editing");
+  $("date").value = iso(new Date()); clearTimes(); $("lunch").value = lunchPref;
+  render();
+}
+
+function delEntry(i) {
+  const e = entries[i];
+  if (!confirm("Delete this record?")) return;
+  busy(null, async () => {
+    ok(await sb.from("entries").delete().eq("id", e.id));
+    if (e === editing) cancelEdit();
+    entries = entries.filter(x => x !== e);
+    render(); toast("Record deleted");
+  });
+}
+
+$("lunch").addEventListener("change", e => {
+  const v = parseFloat(e.target.value);
+  if (!editing && v >= 0) { lunchPref = v; saveSettings(); }
+});
+
+$("entryForm").addEventListener("submit", ev => {
+  ev.preventDefault();
+  const date = $("date").value, timeIn = $("timeIn").value, timeOut = $("timeOut").value;
+  if (span(timeIn, timeOut) <= 0) { toast("Time out must be later than time in"); return; }
+  const lunch = Math.max(0, parseFloat($("lunch").value) || 0);
+  if (span(timeIn, timeOut) / 60 - lunch <= 0) { toast("Lunch is longer than the time worked"); return; }
+  const row = { date, time_in: timeIn, time_out: timeOut, lunch };
+
+  busy($("logBtn"), async () => {
+    if (editing) {
+      const saved = fromEntry(ok(await sb.from("entries").update(row).eq("id", editing.id).select(ENTRY_COLS).single()));
+      const i = entries.indexOf(editing);
+      entries[i] = saved; justAdded = saved;
+      cancelEdit();
+      toast("Record updated ✓");
+      return;
+    }
+    const saved = fromEntry(ok(await sb.from("entries").insert(row).select(ENTRY_COLS).single()));
+    entries.push(saved); justAdded = saved;
+    render();
+    toast(`+${saved.hours}h logged ✓`);
+    clearTimes();
+  });
+});
+
+/* ---------------- Holidays ---------------- */
+$("holForm").addEventListener("submit", ev => {
+  ev.preventDefault();
+  const btn = $("holForm").querySelector("button");
+  busy(btn, async () => {
+    const saved = ok(await sb.from("holidays").insert({ date: $("holDate").value, name: $("holName").value.trim() }).select("id,date,name").single());
+    holidays.push(fromHoliday(saved));
+    render(); toast("Holiday added");
+    $("holDate").value = ""; $("holName").value = "";
+  });
+});
+
+function delHol(i) {
+  const h = holidays[i];
+  busy(null, async () => {
+    ok(await sb.from("holidays").delete().eq("id", h.id));
+    holidays = holidays.filter(x => x !== h);
+    render();
+  });
+}
+
+/* ---------------- Settings inputs ---------------- */
+$("required").addEventListener("change", e => { const v = parseFloat(e.target.value); if (v > 0) { required = v; saveSettings(); } render(); });
+$("hpd").addEventListener("input", e => { const v = parseFloat(e.target.value); if (v > 0 && v <= 24) { hpd = v; saveSettings(); renderEstimate(Math.max(0, required - total())); } });
+$("dpw").addEventListener("input", e => { const v = parseInt(e.target.value); if (v >= 1 && v <= 7) { dpw = v; saveSettings(); renderEstimate(Math.max(0, required - total())); } });
+
+/* ---------------- Print / PDF ---------------- */
+function printDTR() {
+  if (!entries.length) { toast("No records to print yet"); return; }
+  const p = profile || {};
+  const list = [...entries].sort((a, b) => a.date.localeCompare(b.date));
+  const t = total(), left = Math.max(0, r2(required - t));
+  const row = (e, i) => `<tr>
+    <td>${i + 1}</td>
+    <td class="l">${fmtDate(e.date, { month: "short", day: "numeric", year: "numeric" })}</td>
+    <td>${fmtDate(e.date, { weekday: "short" })}</td>
+    <td>${fmt12(e.timeIn).toUpperCase()}</td>
+    <td>${fmt12(e.timeOut).toUpperCase()}</td>
+    <td>${lunchOf(e)}</td>
+    <td>${e.hours}</td>
+  </tr>`;
+  const info = (k, v) => v ? `<div><b>${k}:</b> ${esc(v)}</div>` : "";
+  $("printSheet").innerHTML = `
+    <h1>DAILY TIME RECORD</h1>
+    <div class="sub">On-the-Job Training</div>
+    <div class="info">
+      ${info("Name", p.name)}${info("Company / Office", p.company)}
+      ${info("School", p.school)}${info("Supervisor", p.supervisor)}
+      ${info("Course", p.course)}${info("Start date", p.start && fmtDate(p.start, { month: "long", day: "numeric", year: "numeric" }))}
+      ${info("Required hours", String(required))}
+    </div>
+    <table>
+      <thead><tr><th>#</th><th>Date</th><th>Day</th><th>Time In</th><th>Time Out</th><th>Lunch (hrs)</th><th>Hours</th></tr></thead>
+      <tbody>${list.map(row).join("")}</tbody>
+      <tfoot><tr><td colspan="6" style="text-align:right">Total hours rendered</td><td>${t}</td></tr></tfoot>
+    </table>
+    <div class="totals"><span>Days: <b>${list.length}</b></span><span>Required: <b>${required}</b></span><span>Remaining: <b>${left}</b></span></div>
+    <div class="sign">
+      <div>${esc(p.name || "")}<small>Trainee</small></div>
+      <div>${esc(p.supervisor || "")}<small>Supervisor</small></div>
+    </div>
+    <div class="foot">Printed ${new Date().toLocaleDateString(undefined, { month: "long", day: "numeric", year: "numeric" })}</div>`;
+  window.print();
+}
+
+/* ---------------- Start ---------------- */
+$("date").value = iso(new Date());
+$("lunch").value = lunchPref;
+renderIntro();
+
+(async () => {
+  if (!sb) return;
+  const btn = $("openBtn");
+  btn.disabled = true;
+  try {
+    const { data } = await sb.auth.getSession();
+    if (data.session) { user = data.session.user; await loadAll(); }
+  } catch (e) { toast(friendly(e)); }
+  finally { btn.disabled = false; renderIntro(); }
+
+  sb.auth.onAuthStateChange((event, session) => {
+    if (event === "SIGNED_OUT" && user) { resetState(); show("intro"); }
+    if (session) user = session.user;
+  });
+})();
