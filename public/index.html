@@ -188,6 +188,27 @@
   .print-btn { border: 1.5px solid var(--line); border-radius: 99px; padding: 5px 14px; font-size: .82rem; color: var(--fg); }
   .print-btn:hover { border-color: var(--accent); color: var(--accent); }
 
+  /* ---------- Print / download choice ---------- */
+  .sheet { position: fixed; inset: 0; z-index: 50; display: flex; align-items: center; justify-content: center; padding: 20px;
+           background: rgba(29,27,25,.35); animation: fadeIn .18s ease; }
+  .sheet-card { background: var(--card); border-radius: 20px; padding: 24px; width: 100%; max-width: 400px;
+                box-shadow: 0 20px 60px -20px rgba(0,0,0,.35); animation: up .25s cubic-bezier(.2,.7,.2,1); }
+  .sheet-card .label { margin-bottom: 4px; }
+  .sheet-card p { font-size: .9rem; margin-bottom: 18px; }
+  .choice-btns { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .choice { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left;
+            background: #f6f3ee; color: var(--fg); box-shadow: none; border-radius: 14px; padding: 16px; border: 1.5px solid transparent; }
+  .choice:hover { background: var(--tint); border-color: #d6d1fb; box-shadow: none; }
+  .choice .ic { font-size: 1.3rem; color: var(--accent); line-height: 1; margin-bottom: 6px; }
+  .choice b { font-weight: 600; }
+  .choice small { color: var(--muted); font-size: .78rem; }
+  .pc-cancel { display: block; margin: 14px auto 0; }
+  @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+  @media (max-width: 560px) {
+    .sheet { align-items: flex-end; padding: 0; }
+    .sheet-card { max-width: none; border-radius: 20px 20px 0 0; padding: 22px 20px calc(18px + env(safe-area-inset-bottom)); }
+  }
+
   /* ---------- Print ---------- */
   #printSheet { display: none; }
   @page { size: A4; margin: 14mm; }
@@ -378,7 +399,7 @@
       <section class="card">
         <div class="rec-head">
           <div class="label">Records · <span id="days" class="num">0 days</span></div>
-          <button class="ghost print-btn" onclick="printDTR()">⎙ Print / PDF</button>
+          <button class="ghost print-btn" onclick="openPrintChoice()">⎙ Print / PDF</button>
         </div>
         <table><tbody id="rows"></tbody></table>
       </section>
@@ -425,6 +446,19 @@
     <p class="muted">This page can't find your Supabase settings. On Vercel, add the <b>SUPABASE_URL</b> and <b>SUPABASE_PUBLISHABLE_KEY</b> environment variables and redeploy. To run it on your computer, copy <b>config.example.js</b> to <b>public/config.js</b> and fill it in. See the README.</p>
   </div>
 </section>
+
+<!-- Print or download choice -->
+<div id="printChoice" class="sheet hidden" role="dialog" aria-modal="true" aria-labelledby="pcTitle">
+  <div class="sheet-card">
+    <div class="label" id="pcTitle">Print / PDF</div>
+    <p class="muted" id="pcSub"></p>
+    <div class="choice-btns">
+      <button type="button" class="choice" id="pcPrint" onclick="choosePrint()"><span class="ic">⎙</span><b>Print</b><small>Send to a printer</small></button>
+      <button type="button" class="choice" id="pcPdf" onclick="chooseDownload()"><span class="ic">⤓</span><b>Download PDF</b><small>Save a file</small></button>
+    </div>
+    <button type="button" class="ghost pc-cancel" onclick="closePrintChoice()">Cancel</button>
+  </div>
+</div>
 
 <div id="toast"></div>
 

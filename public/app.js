@@ -504,42 +504,136 @@ $("hpd").addEventListener("input", e => { const v = parseFloat(e.target.value); 
 $("dpw").addEventListener("input", e => { const v = parseInt(e.target.value); if (v >= 1 && v <= 7) { dpw = v; saveSettings(); renderEstimate(Math.max(0, required - total())); } });
 
 /* ---------------- Print / PDF ---------------- */
-function printDTR() {
-  if (!entries.length) { toast("No records to print yet"); return; }
+/* Everything the printout and the PDF show — one place, so they always match. */
+function sheetData() {
   const p = profile || {};
   const list = [...entries].sort((a, b) => a.date.localeCompare(b.date));
-  const t = total(), left = Math.max(0, r2(required - t));
-  const row = (e, i) => `<tr>
-    <td>${i + 1}</td>
-    <td class="l">${fmtDate(e.date, { month: "short", day: "numeric", year: "numeric" })}</td>
-    <td>${fmtDate(e.date, { weekday: "short" })}</td>
-    <td>${fmt12(e.timeIn).toUpperCase()}</td>
-    <td>${fmt12(e.timeOut).toUpperCase()}</td>
-    <td>${lunchOf(e)}</td>
-    <td>${e.hours}</td>
-  </tr>`;
-  const info = (k, v) => v ? `<div><b>${k}:</b> ${esc(v)}</div>` : "";
+  const t = total();
+  return {
+    p, t, left: Math.max(0, r2(required - t)), days: list.length,
+    start: p.start ? fmtDate(p.start, { month: "long", day: "numeric", year: "numeric" }) : "",
+    printed: new Date().toLocaleDateString(undefined, { month: "long", day: "numeric", year: "numeric" }),
+    rows: list.map((e, i) => [String(i + 1),
+      fmtDate(e.date, { month: "short", day: "numeric", year: "numeric" }),
+      fmtDate(e.date, { weekday: "short" }),
+      fmt12(e.timeIn).toUpperCase(), fmt12(e.timeOut).toUpperCase(), String(e.hours)]),
+    info: [["Name", p.name], ["Company / Office", p.company], ["School", p.school], ["Supervisor", p.supervisor],
+           ["Course", p.course], ["Start date", p.start ? fmtDate(p.start, { month: "long", day: "numeric", year: "numeric" }) : ""],
+           ["Required hours", String(required)]].filter(([, v]) => v),
+  };
+}
+
+/* ----- the choice sheet ----- */
+function openPrintChoice() {
+  if (!entries.length) { toast("No records to print yet"); return; }
+  $("pcSub").textContent = `Your DTR · ${entries.length} day${entries.length === 1 ? "" : "s"} · ${total()} hours`;
+  $("printChoice").classList.remove("hidden");
+  $("pcPrint").focus();
+}
+function closePrintChoice() { $("printChoice").classList.add("hidden"); }
+$("printChoice").addEventListener("click", e => { if (e.target.id === "printChoice") closePrintChoice(); });
+document.addEventListener("keydown", e => { if (e.key === "Escape" && !$("printChoice").classList.contains("hidden")) closePrintChoice(); });
+
+function choosePrint() { closePrintChoice(); setTimeout(printDTR, 50); }
+function chooseDownload() { busy($("pcPdf"), async () => { await downloadPDF(); closePrintChoice(); }); }
+
+/* ----- Print ----- */
+function printDTR() {
+  const d = sheetData();
+  const cells = r => `<tr>${r.map((c, i) => `<td${i === 1 ? ' class="l"' : ""}>${esc(c)}</td>`).join("")}</tr>`;
   $("printSheet").innerHTML = `
     <h1>DAILY TIME RECORD</h1>
     <div class="sub">On-the-Job Training</div>
-    <div class="info">
-      ${info("Name", p.name)}${info("Company / Office", p.company)}
-      ${info("School", p.school)}${info("Supervisor", p.supervisor)}
-      ${info("Course", p.course)}${info("Start date", p.start && fmtDate(p.start, { month: "long", day: "numeric", year: "numeric" }))}
-      ${info("Required hours", String(required))}
-    </div>
+    <div class="info">${d.info.map(([k, v]) => `<div><b>${k}:</b> ${esc(v)}</div>`).join("")}</div>
     <table>
-      <thead><tr><th>#</th><th>Date</th><th>Day</th><th>Time In</th><th>Time Out</th><th>Lunch (hrs)</th><th>Hours</th></tr></thead>
-      <tbody>${list.map(row).join("")}</tbody>
-      <tfoot><tr><td colspan="6" style="text-align:right">Total hours rendered</td><td>${t}</td></tr></tfoot>
+      <thead><tr><th>#</th><th>Date</th><th>Day</th><th>Time In</th><th>Time Out</th><th>Hours</th></tr></thead>
+      <tbody>${d.rows.map(cells).join("")}</tbody>
+      <tfoot><tr><td colspan="5" style="text-align:right">Total hours rendered</td><td>${d.t}</td></tr></tfoot>
     </table>
-    <div class="totals"><span>Days: <b>${list.length}</b></span><span>Required: <b>${required}</b></span><span>Remaining: <b>${left}</b></span></div>
+    <div class="totals"><span>Days: <b>${d.days}</b></span><span>Required: <b>${required}</b></span><span>Remaining: <b>${d.left}</b></span></div>
     <div class="sign">
-      <div>${esc(p.name || "")}<small>Trainee</small></div>
-      <div>${esc(p.supervisor || "")}<small>Supervisor</small></div>
+      <div>${esc(d.p.name || "")}<small>Trainee</small></div>
+      <div>${esc(d.p.supervisor || "")}<small>Supervisor</small></div>
     </div>
-    <div class="foot">Printed ${new Date().toLocaleDateString(undefined, { month: "long", day: "numeric", year: "numeric" })}</div>`;
+    <div class="foot">Printed ${d.printed}</div>`;
   window.print();
+}
+
+/* ----- Download PDF (jsPDF, loaded only when needed) ----- */
+const PDF_LIBS = [
+  "https://cdn.jsdelivr.net/npm/jspdf@4.2.1/dist/jspdf.umd.min.js",
+  "https://cdn.jsdelivr.net/npm/jspdf-autotable@5.0.9/dist/jspdf.plugin.autotable.min.js",
+];
+const loaded = {};
+const loadScript = src => loaded[src] || (loaded[src] = new Promise((res, rej) => {
+  const s = document.createElement("script"); s.src = src; s.onload = res;
+  s.onerror = () => { delete loaded[src]; rej(new Error("Couldn't load the PDF tool — check your internet")); };
+  document.head.appendChild(s);
+}));
+
+async function downloadPDF() {
+  for (const src of PDF_LIBS) await loadScript(src);
+  const { jsPDF } = window.jspdf;
+  const autoTable = window.autoTable || ((doc, opts) => doc.autoTable(opts));
+  const d = sheetData();
+  const doc = new jsPDF({ unit: "mm", format: "a4" });
+  const W = doc.internal.pageSize.getWidth(), H = doc.internal.pageSize.getHeight(), M = 14;
+
+  doc.setFont("helvetica", "bold"); doc.setFontSize(16);
+  doc.text("DAILY TIME RECORD", W / 2, 20, { align: "center" });
+  doc.setFont("helvetica", "normal"); doc.setFontSize(10);
+  doc.text("On-the-Job Training", W / 2, 26, { align: "center" });
+
+  // Details in two columns
+  let y = 36;
+  d.info.forEach(([k, v], i) => {
+    const x = i % 2 ? W / 2 + 4 : M, row = y + Math.floor(i / 2) * 5.5;
+    doc.setFont("helvetica", "bold"); doc.text(k + ":", x, row);
+    doc.setFont("helvetica", "normal"); doc.text(String(v), x + 33, row, { maxWidth: W / 2 - 40 });
+  });
+  y += Math.ceil(d.info.length / 2) * 5.5 + 2;
+
+  autoTable(doc, {
+    startY: y,
+    head: [["#", "Date", "Day", "Time In", "Time Out", "Hours"]],
+    body: d.rows,
+    foot: [[{ content: "Total hours rendered", colSpan: 5, styles: { halign: "right" } }, String(d.t)]],
+    theme: "grid",
+    margin: { left: M, right: M },
+    styles: { font: "helvetica", fontSize: 10, halign: "center", textColor: 0, lineColor: 0, lineWidth: 0.2, cellPadding: 1.6 },
+    headStyles: { fillColor: [238, 238, 238], textColor: 0, fontStyle: "bold" },
+    footStyles: { fillColor: [255, 255, 255], textColor: 0, fontStyle: "bold" },
+    columnStyles: { 0: { cellWidth: 10 }, 1: { halign: "left" } },
+    showFoot: "lastPage",
+  });
+
+  y = doc.lastAutoTable.finalY + 8;
+  if (y + 40 > H - M) { doc.addPage(); y = M + 6; }
+  doc.setFontSize(10);
+  const pair = (label, val, x, align) => {
+    const txt = `${label}: ${val}`;
+    doc.setFont("helvetica", "normal"); doc.text(txt, x, y, { align });
+  };
+  pair("Days", d.days, M, "left");
+  pair("Required", required, W / 2, "center");
+  pair("Remaining", d.left, W - M, "right");
+
+  // Signature lines
+  y += 28;
+  const colW = (W - 2 * M - 24) / 2;
+  [[M, d.p.name, "Trainee"], [M + colW + 24, d.p.supervisor, "Supervisor"]].forEach(([x, name, role]) => {
+    if (name) doc.text(String(name), x + colW / 2, y - 1.5, { align: "center" });
+    doc.setLineWidth(0.3); doc.line(x, y, x + colW, y);
+    doc.setFontSize(9); doc.setTextColor(70); doc.text(role, x + colW / 2, y + 4.5, { align: "center" });
+    doc.setFontSize(10); doc.setTextColor(0);
+  });
+
+  doc.setFontSize(8); doc.setTextColor(90);
+  doc.text(`Printed ${d.printed}`, W - M, H - 10, { align: "right" });
+
+  const slug = (d.p.name || "dtr").normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^A-Za-z0-9]+/g, "-").replace(/^-|-$/g, "");
+  doc.save(`DTR-${slug}-${iso(new Date())}.pdf`);
+  toast("PDF downloaded ✓");
 }
 
 /* ---------------- Start ---------------- */
