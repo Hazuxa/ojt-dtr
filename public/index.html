@@ -162,6 +162,19 @@
   .screen { min-height: 100vh; display: grid; place-items: center; padding: 40px 20px; }
   .setup-inner.narrow { max-width: 420px; }
   .setup-form.one { grid-template-columns: 1fr; }
+  .pw-wrap { position: relative; }
+  .pw-wrap input { padding-right: 44px; }
+  .pw-wrap input::-ms-reveal, .pw-wrap input::-ms-clear { display: none; }   /* hide Edge's own eye so there's only one */
+  .pw-toggle { position: absolute; right: -6px; top: 50%; transform: translateY(-50%); width: 40px; height: 40px; padding: 0;
+               display: inline-flex; align-items: center; justify-content: center;
+               background: none; box-shadow: none; color: var(--muted); border-radius: 50%; }
+  .pw-toggle:hover { transform: translateY(-50%); box-shadow: none; }
+  @media (hover: hover) { .pw-toggle:hover { color: var(--fg); background: #f3f0eb; } }
+  .pw-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .pw-toggle .eye-off { display: none; }
+  .pw-toggle[aria-pressed="true"] { color: var(--accent); }
+  .pw-toggle[aria-pressed="true"] .eye { display: none; }
+  .pw-toggle[aria-pressed="true"] .eye-off { display: block; }
   .switch-auth { text-align: center; margin-top: 18px; font-size: .9rem; color: var(--muted); }
   .switch-auth a { color: var(--accent); font-weight: 500; text-decoration: none; cursor: pointer; }
   .switch-auth a:hover { text-decoration: underline; }
@@ -313,8 +326,8 @@
     <p class="muted" id="loginSub">Your records are saved to your account, so you can open them on any device.</p>
     <form id="loginForm" class="card setup-form one">
       <div class="field"><label>Username</label><input type="text" id="lEmail" required autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="e.g. juan.delacruz"></div>
-      <div class="field"><label>Password</label><input type="password" id="lPass" required autocomplete="current-password"></div>
-      <div class="field hidden" id="lPass2Wrap"><label>Confirm password</label><input type="password" id="lPass2" minlength="6" autocomplete="new-password"></div>
+      <div class="field"><label for="lPass">Password</label><div class="pw-wrap"><input type="password" id="lPass" required autocomplete="current-password"><button type="button" class="pw-toggle" aria-label="Show password" aria-pressed="false" tabindex="0"><svg class="eye" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg><svg class="eye-off" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17.9 17.9A10.4 10.4 0 0 1 12 19c-6.4 0-10-7-10-7a18.5 18.5 0 0 1 5.1-5.9M9.9 5.2A9.1 9.1 0 0 1 12 5c6.4 0 10 7 10 7a18.6 18.6 0 0 1-2.2 3.2M14.1 14.1a3 3 0 1 1-4.2-4.2"/><path d="M2 2l20 20"/></svg></button></div></div>
+      <div class="field hidden" id="lPass2Wrap"><label for="lPass2">Confirm password</label><div class="pw-wrap"><input type="password" id="lPass2" minlength="6" autocomplete="new-password"><button type="button" class="pw-toggle" aria-label="Show password" aria-pressed="false" tabindex="0"><svg class="eye" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg><svg class="eye-off" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17.9 17.9A10.4 10.4 0 0 1 12 19c-6.4 0-10-7-10-7a18.5 18.5 0 0 1 5.1-5.9M9.9 5.2A9.1 9.1 0 0 1 12 5c6.4 0 10 7 10 7a18.6 18.6 0 0 1-2.2 3.2M14.1 14.1a3 3 0 1 1-4.2-4.2"/><path d="M2 2l20 20"/></svg></button></div></div>
       <div class="form-error" id="loginErr"></div>
       <div class="setup-actions">
         <button type="button" class="ghost" onclick="show('intro')">Back</button>

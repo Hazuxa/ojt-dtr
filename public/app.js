@@ -197,14 +197,33 @@ function setAuthMode(mode) {
     : `No account yet? <a onclick="setAuthMode('signup')">Create one</a>`;
   $("loginErr").textContent = "";
   $("lPass").value = ""; $("lPass2").value = "";
+  hidePasswords();
 }
 
 ["lEmail", "lPass", "lPass2"].forEach(id => $(id).addEventListener("input", () => $("loginErr").textContent = ""));
 
+/* Show / hide password (eye button inside each password box) */
+function setPwVisible(btn, show) {
+  const input = btn.parentElement.querySelector("input");
+  input.type = show ? "text" : "password";
+  btn.setAttribute("aria-pressed", String(show));
+  btn.setAttribute("aria-label", show ? "Hide password" : "Show password");
+}
+document.querySelectorAll(".pw-toggle").forEach(btn => {
+  btn.addEventListener("mousedown", e => e.preventDefault());   // keep the keyboard open on phones
+  btn.addEventListener("click", () => {
+    const input = btn.parentElement.querySelector("input");
+    setPwVisible(btn, input.type === "password");
+    input.focus({ preventScroll: true });
+    const n = input.value.length; try { input.setSelectionRange(n, n); } catch {}
+  });
+});
+const hidePasswords = () => document.querySelectorAll(".pw-toggle").forEach(b => setPwVisible(b, false));
+
 async function afterSignIn(u) {
   user = u;
   await loadAll();
-  $("lPass").value = ""; $("lPass2").value = "";
+  $("lPass").value = ""; $("lPass2").value = ""; hidePasswords();
   if (profile) show("dtr"); else { fillSetup(); show("setup"); }
 }
 
